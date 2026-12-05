@@ -32,12 +32,18 @@ export function Markdown({ text }: { text: string }) {
 
 function inline(s: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g;
+  // `_em_` follows the CommonMark rule that underscores inside a word are literal, so snake_case names
+  // (order_items, customer_id) don't open or close emphasis.
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_(?!\s)(?:[^_]|_(?=\w))+_(?!\w))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
-    if (m.index > last) out.push(s.slice(last, m.index));
     const tok = m[0];
+    if (tok.startsWith("_") && m.index > 0 && /\w/.test(s[m.index - 1])) {
+      re.lastIndex = m.index + 1; // an underscore inside a word: leave it as text and keep scanning
+      continue;
+    }
+    if (m.index > last) out.push(s.slice(last, m.index));
     const k = out.length;
     if (tok.startsWith("**")) out.push(<strong key={k}>{tok.slice(2, -2)}</strong>);
     else if (tok.startsWith("`")) out.push(<code key={k}>{tok.slice(1, -1)}</code>);
