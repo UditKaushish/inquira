@@ -11,13 +11,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from inquira.api.deps import admin_user, current_user
+from inquira.api.deps import admin_user, current_user, user_or_guest
 from inquira.core.errors import ApiError, not_found
 from inquira.db import KnowledgeDoc, Message, User, get_db
 from inquira.engine.demo import DEMO_KNOWLEDGE, DEMO_SUGGESTIONS
 from inquira.engine.llm.providers import PROVIDERS, LLMConfig, build_llm
 from inquira.engine.warehouse.adapters import ADAPTERS, build_warehouse
-from inquira.services import settings_store
+from inquira.services import guest, settings_store
 
 router = APIRouter()
 
@@ -189,7 +189,7 @@ def refresh_schema(_: User = Depends(admin_user), db: Session = Depends(get_db))
 
 
 @router.get("/suggestions")
-def suggestions(_: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def suggestions(_: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
     ds = settings_store.load_datasource(db)
     if ds and ds[0] == "demo":
         return {"questions": DEMO_SUGGESTIONS}
@@ -250,10 +250,11 @@ def delete_knowledge(doc_id: str, _: User = Depends(admin_user), db: Session = D
 def audit(limit: int = Query(100, ge=1, le=1000), _: User = Depends(admin_user),
           db: Session = Depends(get_db)) -> dict:
     rows = db.execute(
-        select(Message, User.email).join(User, Message.user_id == User.id)
+        select(Message, User.email, User.role).join(User, Message.user_id == User.id)
         .order_by(Message.created_at.desc()).limit(limit)
     ).all()
     return {"events": [{
         "id": m.id, "user_email": email, "question": m.question, "status": m.status, "sql": m.sql,
         "row_count": m.row_count, "elapsed_ms": m.elapsed_ms, "created_at": m.created_at.isoformat() + "Z",
-    } for m, email in rows]}
+        **({"guest": True} if role == guest.ROLE else {}),  # questions asked in guest demo mode
+    } for m, email, role in rows]}

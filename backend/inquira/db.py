@@ -37,10 +37,14 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))
-    role: Mapped[str] = mapped_column(String(16), default="member")  # admin | member
+    role: Mapped[str] = mapped_column(String(16), default="member")  # admin | member | guest
     # Bumped on logout / password or role change to revoke outstanding sessions.
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    # Guest demo accounts only (role == "guest"): when the account stops working and is deleted, and
+    # how many questions it has asked. See services/guest.py.
+    guest_expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    guest_questions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class AppSetting(Base):
@@ -102,6 +106,17 @@ class KnowledgeDoc(Base):
     content: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class GuestUsage(Base):
+    """Guest demo usage per UTC day. Kept in the database (not process memory) so the daily caps hold
+    across replicas and serverless instances."""
+
+    __tablename__ = "guest_usage"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD, UTC
+    questions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sessions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 _settings = get_settings()
