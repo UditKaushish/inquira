@@ -166,8 +166,8 @@ an account, which is handy for a public demo linked from a portfolio or landing 
 The per-session, per-address and per-day counts live in the database, so they hold across replicas and
 serverless instances. `INQUIRA_GUEST_SESSION_RATE_LIMIT` uses the normal rate limiter, which is per process
 unless `INQUIRA_REDIS_URL` is set. Limits per client address need the real address: that is automatic on Vercel
-and in the Docker image; behind your own proxy set `INQUIRA_TRUST_PROXY_HEADERS=true`. The usual `/ask` rate
-limits apply to guests as well.
+and in the Docker image; behind your own proxy set `INQUIRA_TRUST_PROXY_HEADERS=true`. IPv6 clients are counted by
+their /64 network. The usual `/ask` rate limits apply to guests as well.
 
 **On Vercel:** add `INQUIRA_GUEST_MODE=true` (and any limits you want to change) under *Settings → Environment
 Variables*, then redeploy. The schema migration runs automatically when the new deployment starts, like every

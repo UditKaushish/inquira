@@ -138,7 +138,7 @@ def start_guest_session(request: Request, response: Response, user: User | None 
         # Already signed in, as a guest or otherwise: keep that session. Asking again must not hand
         # out a fresh question allowance.
         return {"user": _session_json(db, user, request)}
-    ratelimit.enforce("guest-session", client_ip(request), settings.guest_session_rate_limit)
+    ratelimit.enforce("guest-session", guest.address_key(client_ip(request)), settings.guest_session_rate_limit)
     user = guest.create_session(db, client_ip(request))
     set_session_cookie(response, user)
     return {"user": _session_json(db, user, request)}

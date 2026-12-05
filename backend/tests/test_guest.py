@@ -419,6 +419,26 @@ def test_daily_cap_per_client_address(cfg, monkeypatch):
         assert len(scopes) == 2 and not any("203.0.113" in s for s in scopes)  # keyed hashes, not addresses
 
 
+def test_ipv6_clients_are_counted_by_network(cfg, monkeypatch):
+    """Hopping between addresses inside one IPv6 /64 (which a single subscriber owns) doesn't dodge the limits."""
+    assert guest.address_key("2001:db8:1:2:aaaa::1") == guest.address_key("2001:db8:1:2:bbbb::9") == "2001:db8:1:2::/64"
+    assert guest.address_key("2001:db8:1:3::1") != guest.address_key("2001:db8:1:2::1")
+    assert guest.address_key("::ffff:203.0.113.7") == guest.address_key("203.0.113.7") == "203.0.113.7"
+    assert guest.address_key("unknown") == "unknown"
+
+    monkeypatch.setattr(cfg, "guest_ip_daily_question_limit", 1)
+    monkeypatch.setattr(cfg, "guest_session_rate_limit", "2/hour")
+    monkeypatch.setattr(cfg, "trust_proxy_headers", True)
+    with _client({"X-Real-IP": "2001:db8:1:2:aaaa::1"}) as a, _client({"X-Real-IP": "2001:db8:1:2:bbbb::9"}) as b, \
+            _client({"X-Real-IP": "2001:db8:1:2:cccc::5"}) as c:
+        _start(a), _start(b)
+        assert _ask(a).status_code == 200
+        r = _ask(b)  # another address in the same /64: same daily allowance
+        assert r.status_code == 429 and r.json()["error"]["code"] == "guest_daily_limit"
+        r = c.post(f"{API}/guest/session")  # and the same session rate limit
+        assert r.status_code == 429
+
+
 def test_daily_session_cap(cfg, monkeypatch):
     monkeypatch.setattr(cfg, "guest_daily_session_limit", 2)
     with _client() as a, _client() as b, _client() as c:

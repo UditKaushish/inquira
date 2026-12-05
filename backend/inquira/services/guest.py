@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -79,10 +80,24 @@ def _today() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
+def address_key(ip: str) -> str:
+    """What counts as "one client address" for the guest limits. An IPv6 subscriber controls a whole /64
+    and can change address at will, so IPv6 clients are counted by their /64 network."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return f"{ipaddress.ip_network(f'{addr}/64', strict=False).network_address}/64"
+    return str(addr)
+
+
 def _ip_scope(ip: str) -> str:
     """The usage-table key for a client address: a keyed hash, so addresses are never stored."""
     key = _derive_hkdf(get_settings().secret_key, b"inquira-guest-ip-v1")
-    return "ip:" + hmac.new(key, ip.encode(), hashlib.sha256).hexdigest()[:32]
+    return "ip:" + hmac.new(key, address_key(ip).encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def _take_daily(db: Session, scope: str, column: str, limit: int) -> bool:
