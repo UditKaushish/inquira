@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { useMe, useSetupStatus } from "./hooks/useSession";
 import { Spinner } from "./components/ui/Spinner";
 import { Callout } from "./components/ui/Callout";
@@ -7,6 +7,7 @@ import { Button } from "./components/ui/Button";
 import { AppShell } from "./components/layout/AppShell";
 import SetupPage from "./pages/SetupPage";
 import LoginPage from "./pages/LoginPage";
+import DemoPage from "./pages/DemoPage";
 import WorkspacePage from "./pages/WorkspacePage";
 import DataPage from "./pages/DataPage";
 import KnowledgePage from "./pages/KnowledgePage";
@@ -59,7 +60,7 @@ function Gate({ children, area }: { children: ReactNode; area: "setup" | "login"
     allowed = area === "setup" || (area === "app" && s.completed);
     fallback = s.completed ? "/app" : "/setup";
   } else {
-    // Members always land in the app (it shows a notice if setup is incomplete).
+    // Members and demo guests always land in the app (it shows a notice if setup is incomplete).
     allowed = area === "app";
     fallback = "/app";
   }
@@ -68,19 +69,28 @@ function Gate({ children, area }: { children: ReactNode; area: "setup" | "login"
   return <>{children}</>;
 }
 
+/** Pages a demo guest has no use for. The API refuses guests on all of them regardless. */
+function MembersOnly() {
+  const me = useMe();
+  return me.data?.role === "guest" ? <Navigate to="/app" replace /> : <Outlet />;
+}
+
 export default function App() {
   return (
     <Routes>
       <Route path="/setup" element={<Gate area="setup"><SetupPage /></Gate>} />
       <Route path="/login" element={<Gate area="login"><LoginPage /></Gate>} />
+      <Route path="/demo" element={<DemoPage />} />
       <Route path="/app" element={<Gate area="app"><AppShell /></Gate>}>
         <Route index element={<WorkspacePage />} />
         <Route path="c/:conversationId" element={<WorkspacePage />} />
-        <Route path="data" element={<DataPage />} />
-        <Route path="knowledge" element={<KnowledgePage />} />
-        <Route path="members" element={<MembersPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="audit" element={<AuditPage />} />
+        <Route element={<MembersOnly />}>
+          <Route path="data" element={<DataPage />} />
+          <Route path="knowledge" element={<KnowledgePage />} />
+          <Route path="members" element={<MembersPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="audit" element={<AuditPage />} />
+        </Route>
         <Route path="*" element={<Navigate to="/app" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/app" replace />} />

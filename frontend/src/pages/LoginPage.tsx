@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { useSessionActions } from "@/hooks/useSession";
+import { useSessionActions, useSetupStatus } from "@/hooks/useSession";
 import { LogoMark } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/Input";
@@ -13,6 +14,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const { setUser, refreshSetup } = useSessionActions();
   const navigate = useNavigate();
+  const guestAvailable = useSetupStatus().data?.guest_available === true;
 
   const login = useMutation({
     mutationFn: () => api.login({ email: email.trim(), password }),
@@ -49,6 +51,20 @@ export default function LoginPage() {
             Sign in
           </Button>
         </form>
+        {guestAvailable && (
+          <div className="mt-5">
+            <div className="flex items-center gap-3 text-[12px] text-muted" aria-hidden>
+              <span className="h-px flex-1 bg-border" />
+              or
+              <span className="h-px flex-1 bg-border" />
+            </div>
+            <Button variant="secondary" className="mt-5 w-full" onClick={() => navigate("/demo")}>
+              <Sparkles className="h-4 w-4 text-accent" aria-hidden />
+              Try the demo
+            </Button>
+            <p className="mt-2 text-center text-[12px] text-muted">No account needed. Ask questions about a sample dataset.</p>
+          </div>
+        )}
         <p className="mt-6 text-center text-[12px] text-muted">No account? Ask your workspace admin for an invite.</p>
       </div>
     </div>

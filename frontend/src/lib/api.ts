@@ -89,6 +89,7 @@ export const api = {
   login: (b: { email: string; password: string }) => post<{ user: User }>("/auth/login", b),
   logout: () => post<Ok>("/auth/logout"),
   me: () => get<{ user: User }>("/auth/me"),
+  startGuest: () => post<{ user: User }>("/guest/session"),
 
   users: () => get<{ users: User[] }>("/users"),
   createUser: (b: { email: string; name: string; password: string; role: Role }) => post<{ user: User }>("/users", b),

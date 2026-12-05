@@ -2,12 +2,21 @@
 
 export type Role = "admin" | "member";
 
+/** Present only on a guest demo session (INQUIRA_GUEST_MODE on the server). */
+export interface GuestState {
+  question_limit: number;
+  questions_left: number;
+  daily_limit_reached: boolean;
+  expires_at: string | null;
+}
+
 export interface User {
   id: string | number;
   email: string;
   name: string;
-  role: Role;
+  role: Role | "guest";
   created_at: string;
+  guest?: GuestState;
 }
 
 export interface SetupStatus {
@@ -16,6 +25,8 @@ export interface SetupStatus {
   has_llm: boolean;
   completed: boolean;
   demo_available: boolean;
+  /** Only sent when guest demo mode is enabled: whether a visitor can start a guest session now. */
+  guest_available?: boolean;
 }
 
 export interface LlmSettings {
@@ -179,6 +190,8 @@ export interface AuditEvent {
   row_count: number | null;
   elapsed_ms: number | null;
   created_at: string;
+  /** Set when the question was asked in a guest demo session. */
+  guest?: boolean;
 }
 
 /** Server-sent events emitted by POST /ask. */

@@ -3,6 +3,7 @@ import { Outlet, useLocation } from "react-router-dom";
 import { Menu } from "lucide-react";
 import clsx from "clsx";
 import { Sidebar } from "./Sidebar";
+import { GuestBanner } from "./GuestBanner";
 import { Logo } from "../ui/Logo";
 import { Button } from "../ui/Button";
 
@@ -49,6 +50,7 @@ export function AppShell() {
           </Button>
           <Logo />
         </header>
+        <GuestBanner />
         <main className="min-h-0 flex-1 overflow-y-auto">
           <Outlet />
         </main>

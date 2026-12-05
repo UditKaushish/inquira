@@ -49,7 +49,10 @@ export default function AuditPage() {
                         </details>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-muted">{e.user_email}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-muted">
+                      {e.user_email}
+                      {e.guest && <Badge tone="accent" className="ml-2">Guest</Badge>}
+                    </td>
                     <td className="px-4 py-3">
                       <Badge tone={e.status === "ok" ? "success" : "danger"}>{e.status}</Badge>
                     </td>

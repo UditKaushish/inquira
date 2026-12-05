@@ -80,6 +80,10 @@ export default function WorkspacePage() {
 
   const submit = (q: string) => ask(q, activeConv ?? conversationId);
   const notReady = setup.data && !setup.data.completed;
+  // A demo guest who has no questions left (the banner says why; the server enforces it).
+  const guest = me.data?.guest;
+  const guestDone = !!guest && (guest.questions_left <= 0 || guest.daily_limit_reached);
+  const blocked = !!notReady || guestDone;
 
   if (conversationId && stored.isPending && turns.length === 0) {
     return (
@@ -99,7 +103,7 @@ export default function WorkspacePage() {
         )}
         {stored.isError && <Callout tone="danger" className="mt-6">{stored.error.message}</Callout>}
         <div className="mt-6">
-          <Composer ref={composer} onSubmit={submit} large disabled={!!notReady} />
+          <Composer ref={composer} onSubmit={submit} large disabled={blocked} placeholder={guestDone ? "Demo limit reached" : undefined} />
         </div>
         <div className="mt-5">
           {suggestions.isPending ? (
@@ -114,7 +118,7 @@ export default function WorkspacePage() {
                 <li key={q}>
                   <button
                     type="button"
-                    disabled={!!notReady}
+                    disabled={blocked}
                     onClick={() => submit(q)}
                     className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-left text-[13px] text-muted hairline transition-colors duration-150 hover:border-accent/40 hover:text-text disabled:opacity-50"
                   >
@@ -145,7 +149,7 @@ export default function WorkspacePage() {
       </div>
       <div className="sticky bottom-0 bg-gradient-to-t from-bg via-bg to-bg/0 pb-4 pt-6">
         <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
-          <Composer ref={composer} onSubmit={submit} busy={isStreaming} onStop={() => reset(turns.map((t) => (t.status === "streaming" ? { ...t, status: "error", error: "Stopped." } : t)), activeConv)} placeholder="Ask a follow-up…" />
+          <Composer ref={composer} onSubmit={submit} busy={isStreaming} onStop={() => reset(turns.map((t) => (t.status === "streaming" ? { ...t, status: "error", error: "Stopped." } : t)), activeConv)} disabled={guestDone} placeholder={guestDone ? "Demo limit reached" : "Ask a follow-up…"} />
           <p className="mt-2 text-center text-[11px] text-muted/80">Inquira runs read-only queries. Check the SQL tab to see exactly what ran.</p>
         </div>
       </div>
