@@ -23,9 +23,10 @@ def upgrade() -> None:
 
     op.create_table('guest_usage',
     sa.Column('day', sa.String(length=10), nullable=False),
+    sa.Column('scope', sa.String(length=64), nullable=False),
     sa.Column('questions', sa.Integer(), server_default='0', nullable=False),
     sa.Column('sessions', sa.Integer(), server_default='0', nullable=False),
-    sa.PrimaryKeyConstraint('day')
+    sa.PrimaryKeyConstraint('day', 'scope')
     )
 
 

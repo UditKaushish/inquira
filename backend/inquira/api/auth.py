@@ -115,16 +115,16 @@ def logout(response: Response, user: User | None = Depends(optional_user), db: S
     return {"ok": True}
 
 
-def _session_json(db: Session, user: User) -> dict:
+def _session_json(db: Session, user: User, request: Request) -> dict:
     out = user_json(user)
     if guest.is_guest(user):
-        out["guest"] = guest.public_state(db, user)
+        out["guest"] = guest.public_state(db, user, client_ip(request))
     return out
 
 
 @router.get("/auth/me")
-def me(user: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
-    return {"user": _session_json(db, user)}
+def me(request: Request, user: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
+    return {"user": _session_json(db, user, request)}
 
 
 @router.post("/guest/session")
@@ -137,11 +137,11 @@ def start_guest_session(request: Request, response: Response, user: User | None 
     if user is not None:
         # Already signed in, as a guest or otherwise: keep that session. Asking again must not hand
         # out a fresh question allowance.
-        return {"user": _session_json(db, user)}
+        return {"user": _session_json(db, user, request)}
     ratelimit.enforce("guest-session", client_ip(request), settings.guest_session_rate_limit)
-    user = guest.create_session(db)
+    user = guest.create_session(db, client_ip(request))
     set_session_cookie(response, user)
-    return {"user": _session_json(db, user)}
+    return {"user": _session_json(db, user, request)}
 
 
 @router.get("/users")

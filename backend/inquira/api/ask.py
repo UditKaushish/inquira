@@ -22,6 +22,7 @@ from inquira.core.config import get_settings
 from inquira.core.errors import ApiError, not_found
 from inquira.db import Conversation, KnowledgeDoc, Message, SessionLocal, User, _now, get_db
 from inquira.engine.context import KnowledgeItem
+from inquira.engine.demo import DEMO_KNOWLEDGE
 from inquira.engine.llm.providers import build_llm
 from inquira.engine.pipeline import PipelineInput, PipelineOutput, run_pipeline
 from inquira.engine.warehouse.adapters import DemoWarehouse
@@ -49,8 +50,9 @@ def _sse(event: str, data: dict) -> str:
 @router.post("/ask")
 def ask(body: AskIn, request: Request, user: User = Depends(user_or_guest), db: Session = Depends(get_db)):
     settings = get_settings()
+    ip = client_ip(request)
     ratelimit.enforce("ask", user.id, settings.ask_rate_limit)
-    ratelimit.enforce("ask-ip", client_ip(request), settings.ask_rate_limit)
+    ratelimit.enforce("ask-ip", ip, settings.ask_rate_limit)
 
     # Resolve everything that can fail fast *before* we start streaming.
     llm_cfg = settings_store.load_llm_config(db)
@@ -85,9 +87,14 @@ def ask(body: AskIn, request: Request, user: User = Depends(user_or_guest), db: 
     conv.updated_at = _now()
     if is_guest:
         # Same transaction as the question itself: over the cap, nothing is saved and no model is called.
-        guest.charge_question(db, user)
+        guest.charge_question(db, user, ip)
     db.commit()
-    knowledge = [KnowledgeItem(d.title, d.kind, d.content) for d in db.scalars(select(KnowledgeDoc))]
+    if is_guest:
+        # Only the notes that ship with the demo: a guest's question must not be able to coax the
+        # workspace's own business definitions out of the model.
+        knowledge = [KnowledgeItem(title, kind, content) for title, kind, content in DEMO_KNOWLEDGE]
+    else:
+        knowledge = [KnowledgeItem(d.title, d.kind, d.content) for d in db.scalars(select(KnowledgeDoc))]
     conv_id, msg_id = conv.id, msg.id
 
     # Release the request's pooled DB connection now; otherwise it stays checked out for the whole
@@ -107,6 +114,9 @@ def ask(body: AskIn, request: Request, user: User = Depends(user_or_guest), db: 
                 history=history, max_rows=settings.max_result_rows, timeout_seconds=settings.query_timeout_seconds,
                 max_repairs=settings.max_repair_attempts, deadline=deadline, cancel=cancel,
             )
+            if is_guest:
+                inp.max_rows = min(settings.max_result_rows, settings.guest_max_result_rows)
+                inp.max_result_bytes = settings.guest_max_result_bytes
             for item in run_pipeline(inp, out):
                 if cancel.is_set():
                     return

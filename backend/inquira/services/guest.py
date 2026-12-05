@@ -6,8 +6,9 @@ specific to guests lives here:
 
 * a guest only exists while the mode is on, its account has not expired, and the active datasource is
   the bundled demo (a guest must never be able to query anything else);
-* every question is charged against a per-session allowance and a global per-day allowance, both in
-  the database, with atomic conditional updates so parallel requests cannot overspend them;
+* every question is charged against the guest's own allowance, a per-day allowance for the client
+  address (so clearing cookies doesn't buy more) and a per-day allowance for all guests together, all
+  in the database, with atomic conditional updates so parallel requests cannot overspend them;
 * expired guests are deleted lazily (their conversations and messages cascade).
 
 Which endpoints a guest may call is decided in api/deps.py: guests are refused everywhere by default.
@@ -15,6 +16,8 @@ Which endpoints a guest may call is decided in api/deps.py: guests are refused e
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -25,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from inquira.core.config import get_settings
 from inquira.core.errors import ApiError
+from inquira.core.security import _derive_hkdf
 from inquira.db import GuestUsage, User, _now
 from inquira.services import settings_store
 
@@ -34,6 +38,7 @@ ROLE = "guest"
 EMAIL_DOMAIN = "guest.invalid"  # reserved TLD: never a real mailbox
 _UNUSABLE_HASH = "!"  # not a valid argon2 hash, so no password can ever match: guests cannot sign in
 DAILY_LIMIT_MESSAGE = "The demo has reached its limit for today. Please try again tomorrow."
+EVERYONE = "all"  # guest_usage.scope for the totals across all guests
 
 
 def is_guest(user: User | None) -> bool:
@@ -74,7 +79,13 @@ def _today() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
-def _take_daily(db: Session, column: str, limit: int) -> bool:
+def _ip_scope(ip: str) -> str:
+    """The usage-table key for a client address: a keyed hash, so addresses are never stored."""
+    key = _derive_hkdf(get_settings().secret_key, b"inquira-guest-ip-v1")
+    return "ip:" + hmac.new(key, ip.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _take_daily(db: Session, scope: str, column: str, limit: int) -> bool:
     """Count one event against today's allowance. Atomic: the row is created if missing, then incremented
     only while below the limit, so concurrent requests (in any number of processes) cannot exceed it.
     Runs in the caller's transaction."""
@@ -83,27 +94,37 @@ def _take_daily(db: Session, column: str, limit: int) -> bool:
     else:
         from sqlalchemy.dialects.sqlite import insert
     day = _today()
-    db.execute(insert(GuestUsage).values(day=day, questions=0, sessions=0)
-               .on_conflict_do_nothing(index_elements=["day"]))
+    db.execute(insert(GuestUsage).values(day=day, scope=scope, questions=0, sessions=0)
+               .on_conflict_do_nothing(index_elements=["day", "scope"]))
     counter = getattr(GuestUsage, column)
     taken = db.execute(
-        update(GuestUsage).where(GuestUsage.day == day, counter < limit).values({column: counter + 1})
-        .execution_options(synchronize_session=False)
+        update(GuestUsage).where(GuestUsage.day == day, GuestUsage.scope == scope, counter < limit)
+        .values({column: counter + 1}).execution_options(synchronize_session=False)
     ).rowcount
     return taken == 1
 
 
-def daily_limit_reached(db: Session) -> bool:
-    used = db.scalar(select(GuestUsage.questions).where(GuestUsage.day == _today())) or 0
-    return used >= get_settings().guest_daily_question_limit
+def _questions_today(db: Session, scope: str) -> int:
+    return db.scalar(select(GuestUsage.questions).where(GuestUsage.day == _today(), GuestUsage.scope == scope)) or 0
+
+
+def daily_limit_reached(db: Session, ip: str) -> bool:
+    """No more guest questions today: for everyone, or for this client address."""
+    settings = get_settings()
+    return (_questions_today(db, EVERYONE) >= settings.guest_daily_question_limit
+            or _questions_today(db, _ip_scope(ip)) >= settings.guest_ip_daily_question_limit)
 
 
 def purge_expired(db: Session) -> int:
-    """Delete expired guests. Conversations and messages go with them (ON DELETE CASCADE)."""
+    """Delete expired guests. Conversations and messages go with them (ON DELETE CASCADE). Per-address
+    usage rows from before yesterday go too; the daily totals are kept as a usage history."""
     removed = db.execute(
         delete(User).where(User.role == ROLE, User.guest_expires_at < _now())
         .execution_options(synchronize_session=False)
     ).rowcount
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
+    db.execute(delete(GuestUsage).where(GuestUsage.scope != EVERYONE, GuestUsage.day < yesterday)
+               .execution_options(synchronize_session=False))
     db.commit()
     if removed:
         log.info("Purged %d expired guest account(s)", removed)
@@ -116,12 +137,12 @@ def purge_all(db: Session) -> int:
     return removed
 
 
-def create_session(db: Session) -> User:
+def create_session(db: Session, ip: str) -> User:
     settings = get_settings()
     if not available(db):
         raise ApiError(403, "guest_unavailable", "The demo isn't available right now.")
     purge_expired(db)
-    if daily_limit_reached(db) or not _take_daily(db, "sessions", settings.guest_daily_session_limit):
+    if daily_limit_reached(db, ip) or not _take_daily(db, EVERYONE, "sessions", settings.guest_daily_session_limit):
         db.rollback()
         raise ApiError(429, "guest_daily_limit", DAILY_LIMIT_MESSAGE)
     user = User(
@@ -134,11 +155,13 @@ def create_session(db: Session) -> User:
     return user
 
 
-def charge_question(db: Session, user: User) -> None:
-    """Spend one question from the guest's own allowance and from today's global allowance, or raise.
+def charge_question(db: Session, user: User, ip: str) -> None:
+    """Spend one question from the guest's own allowance, from today's allowance for the client address
+    and from today's allowance for all guests, or raise.
 
-    Call inside the transaction that records the question, before committing: if either allowance is
-    exhausted nothing is saved, and two requests racing for the last question cannot both win.
+    Call inside the transaction that records the question, before committing: if any allowance is
+    exhausted nothing is saved, and requests racing for the last question cannot all win. Rows are
+    always locked in the same order (guest, address, total), so concurrent charges cannot deadlock.
     """
     settings = get_settings()
     taken = db.execute(
@@ -148,18 +171,20 @@ def charge_question(db: Session, user: User) -> None:
     if taken != 1:
         raise ApiError(429, "guest_limit",
                        f"You've used all {settings.guest_question_limit} questions in this demo session.")
-    if not _take_daily(db, "questions", settings.guest_daily_question_limit):
+    if not _take_daily(db, _ip_scope(ip), "questions", settings.guest_ip_daily_question_limit):
+        raise ApiError(429, "guest_daily_limit", "You've reached today's demo limit. Please try again tomorrow.")
+    if not _take_daily(db, EVERYONE, "questions", settings.guest_daily_question_limit):
         raise ApiError(429, "guest_daily_limit", DAILY_LIMIT_MESSAGE)
     log.info("Guest question accepted: user=%s", user.id)
 
 
-def public_state(db: Session, user: User) -> dict[str, Any]:
+def public_state(db: Session, user: User, ip: str) -> dict[str, Any]:
     """What the UI shows a guest about their own session."""
     limit = get_settings().guest_question_limit
     used = db.scalar(select(User.guest_questions).where(User.id == user.id)) or 0
     return {
         "question_limit": limit,
         "questions_left": max(0, limit - used),
-        "daily_limit_reached": daily_limit_reached(db),
+        "daily_limit_reached": daily_limit_reached(db, ip),
         "expires_at": user.guest_expires_at.isoformat() + "Z" if user.guest_expires_at else None,
     }

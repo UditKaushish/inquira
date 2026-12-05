@@ -115,6 +115,8 @@ class GuestUsage(Base):
     __tablename__ = "guest_usage"
 
     day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD, UTC
+    # "all" for every guest together, or "ip:<keyed hash of a client address>" (never the address itself).
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True, default="all")
     questions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     sessions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
