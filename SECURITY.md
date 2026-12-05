@@ -14,6 +14,8 @@ Inquira sits between users, an LLM provider, and a data warehouse. We assume:
 - **Model output is untrusted.** A user (or text inside the data) may try to make the model emit harmful SQL.
 - **Users are authenticated but not all trusted equally.** Members can ask questions. Only admins configure
   credentials, models, knowledge, and users.
+- **Guests, if enabled, are anonymous and untrusted.** Guest demo mode (off by default) lets anyone who can
+  reach the site ask questions against the bundled demo dataset, and nothing else.
 - **The metadata database and logs may be read by operators.** Secrets in them are encrypted, and passwords are hashed.
 
 ## Controls
@@ -29,6 +31,7 @@ Inquira sits between users, an LLM provider, and a data warehouse. We assume:
 | Secrets | LLM keys and DB passwords are Fernet-encrypted at rest, never returned by the API, and scrubbed from provider error messages |
 | Transport and headers | HSTS (production), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, and a CSP from nginx |
 | Abuse | Per-user and per-IP rate limits on `/ask` (Redis-backed when scaled out) |
+| Guest demo mode (optional) | Guests are refused on every endpoint except asking and reading their own history (deny by default: new endpoints are closed to guests unless they opt in). Guest sessions exist only while the active datasource is the bundled demo, and the question handler re-checks the warehouse it is about to query. Usage is capped per session, per client address per day and per day overall, counted in the database with atomic updates; results are size-capped; only the demo's built-in knowledge notes reach the model. Sessions expire and their data is deleted |
 | Data minimisation | Only schema, admin knowledge, and at most 40 result rows are sent to the model. Use a local model for zero egress |
 
 ## Operator checklist
@@ -38,4 +41,5 @@ Inquira sits between users, an LLM provider, and a data warehouse. We assume:
 - [ ] Connect warehouses with a **dedicated read-only role** limited to the schemas users should query.
 - [ ] Use Postgres for metadata and back it up.
 - [ ] Set `INQUIRA_REDIS_URL` when running more than one API replica.
+- [ ] Before enabling `INQUIRA_GUEST_MODE` on a public URL: set a spend limit at your model provider, and review the guest limits in the README.
 - [ ] Note that file-based datasources (DuckDB/SQLite paths) can read any file the API process can access. Only admins can configure them, so run the container as the provided non-root user.

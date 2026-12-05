@@ -26,6 +26,7 @@ Base path: `/api/v1`. JSON everywhere unless noted.
 | POST | `/setup/admin` | `{name, email, password}` | `{user}` + session cookie. `409` once an admin exists. Password ≥ 10 chars. |
 
 `completed` is true when an admin exists **and** a datasource **and** an LLM are configured.
+When guest demo mode is enabled the response also has `guest_available: bool` (see [Guest demo mode](#guest-demo-mode)).
 The frontend should send unauthenticated visitors to the setup wizard while `needs_admin` is true,
 and send a signed-in admin to the remaining wizard steps while `completed` is false.
 
@@ -38,6 +39,24 @@ and send a signed-in admin to the remaining wizard steps while `completed` is fa
 | GET | `/auth/me` | – | `{user}` or `401` |
 
 `user` = `{id, email, name, role: "admin" | "member", created_at}`
+
+## Guest demo mode
+
+Only when the server runs with `INQUIRA_GUEST_MODE=true`; otherwise `POST /guest/session` is a plain `404`.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/guest/session` | – | `{user}` + cookie. Starts a guest session, or returns the current user if the caller is already signed in. `403 guest_unavailable` unless setup is complete and the active datasource is the bundled demo. `429 rate_limited` (too many new sessions from this address) or `429 guest_daily_limit` (today's allowance is used up). |
+
+A guest's `user` has `role: "guest"` and an extra
+`guest: {question_limit, questions_left, daily_limit_reached, expires_at}`.
+
+A guest may call `GET /auth/me`, `POST /auth/logout`, `POST /ask`, `GET /conversations`,
+`GET /conversations/{id}`, `POST /messages/{id}/feedback` and `GET /suggestions`. Every other endpoint
+answers `403 forbidden`. `POST /ask` answers `429 guest_limit` when the session's questions are used up and
+`429 guest_daily_limit` when today's allowance (for all guests, or for this client address) is, in both cases
+before any model call. A guest session stops working (`401`) when it expires, when guest mode is switched
+off, or when the active datasource is no longer the bundled demo.
 
 ## Users (admin only)
 
@@ -133,4 +152,4 @@ Message = { id, question, status: "ok" | "error", sql: string | null, answer: st
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/audit?limit=100` | `{events: [{id, user_email, question, status, sql, row_count, elapsed_ms, created_at}]}` |
+| GET | `/audit?limit=100` | `{events: [{id, user_email, question, status, sql, row_count, elapsed_ms, created_at}]}`. Questions asked in guest demo mode also carry `guest: true`. |

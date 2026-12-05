@@ -24,9 +24,17 @@ erDiagram
         string email UK "lower-cased"
         string name
         string password_hash "argon2id"
-        string role "admin | member"
+        string role "admin | member | guest"
         int token_version "bumped to revoke sessions"
         datetime created_at
+        datetime guest_expires_at "guests only"
+        int guest_questions "guests only"
+    }
+    guest_usage {
+        string day PK "UTC date"
+        string scope PK "all | ip:keyed-hash"
+        int questions
+        int sessions
     }
     conversations {
         string id PK
@@ -73,6 +81,15 @@ erDiagram
 invite `member`s. `token_version` lives in every session token, and incrementing it (logout, role change)
 invalidates all of that user's sessions immediately.
 
+With [guest demo mode](../README.md#guest-demo-mode) on, each visitor who tries the demo is a `users` row with
+role `guest`, an unusable password, an expiry (`guest_expires_at`) and a count of questions asked
+(`guest_questions`). Guests are not listed as members.
+
+**`guest_usage`**: guest demo counters per UTC day: one row for all guests (`scope = "all"`) and one per client
+address that asked a question (`scope = "ip:<keyed hash>"`; the address itself is never stored). The daily caps
+are enforced against these rows with atomic conditional updates, so they hold across replicas and serverless
+instances.
+
 **`conversations`**: a thread of questions owned by one user. Users only ever see their own.
 
 **`messages`**: one question and everything Inquira produced for it: the validated SQL, the answer, the
@@ -101,6 +118,8 @@ never returned by the API.
 
 - Deleting a user cascades to their conversations and messages; their knowledge docs are kept with
   `created_by = NULL`.
+- Guest accounts are deleted once they expire (24 hours by default), with their conversations and messages,
+  and so drop out of the audit log. Per-address usage rows are deleted after two days.
 - `messages.result` stores a **copy of up to 500 result rows** from your warehouse. Treat the metadata
   database with the same sensitivity as the data users query, back it up, and restrict access.
 - The LLM provider receives the schema, relevant knowledge, conversation history (questions and SQL), and at
