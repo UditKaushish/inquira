@@ -26,6 +26,7 @@ export default function WorkspacePage() {
   const composer = useRef<ComposerHandle>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const liveConv = useRef<string | undefined>(undefined);
+  const handover = useRef<string | null>(null);
 
   const { turns, ask, reset, setRating, isStreaming, conversationId: activeConv } = useAsk((id) => {
     liveConv.current = id;
@@ -43,6 +44,13 @@ export default function WorkspacePage() {
     if (conversationId && conversationId === liveConv.current) return;
     liveConv.current = conversationId;
     reset([], conversationId);
+    // Ask the question handed over from onboarding only now: the navigation that cleared it from
+    // history has landed and this reset (which aborts any in-flight question) is behind us.
+    const q = (location.state as { ask?: string } | null)?.ask ? null : handover.current;
+    if (q) {
+      handover.current = null;
+      ask(q);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, location.key]);
 
@@ -53,12 +61,13 @@ export default function WorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored.data]);
 
-  // A question handed over from onboarding.
+  // A question handed over from onboarding. Clearing it from history changes location.key, which
+  // re-runs the reset effect above; asking here instead would be aborted by that reset.
   useEffect(() => {
     const q = (location.state as { ask?: string } | null)?.ask;
-    if (q) {
+    if (q && !handover.current) {
+      handover.current = q;
       navigate(location.pathname, { replace: true, state: null });
-      ask(q);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
