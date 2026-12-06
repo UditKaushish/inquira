@@ -15,7 +15,7 @@ an instant chart, and a clear answer, streamed live from your own warehouse.
 ![React + TypeScript](https://img.shields.io/badge/react-typescript-61DAFB)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Quick start](#quick-start) · [Features](#features) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [API](docs/API.md)
+[Quick start](#quick-start) · [Features](#features) · [Guest demo](#guest-demo-mode) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [API](docs/API.md)
 
 </div>
 
@@ -53,6 +53,7 @@ Most text-to-SQL demos stop at "the model wrote some SQL". Inquira is built to s
 | **Business knowledge** | Teach metric definitions and glossary terms once, and every answer respects them |
 | **Multi-model** | Google Gemini, Anthropic Claude, OpenAI, or any OpenAI-compatible endpoint |
 | **Team ready** | Admin/member roles, invites, audit log of every question and query, answer feedback |
+| **Public demo** | Optional guest mode: visitors try the demo dataset with no account, under hard usage caps |
 | **Secure defaults** | argon2id, httpOnly cookies, CSRF protection, rate limits, encrypted credentials at rest |
 | **Scales out** | Stateless API, Postgres metadata, Redis rate limits, Docker images, CI |
 
@@ -128,6 +129,50 @@ read-only access in three layers, and your database permissions should be the fo
 The model picker only lists models **your key can actually call**: each candidate gets a tiny test request, so
 restricted, retired, or zero-quota models are hidden. Configure models in the UI, or via `INQUIRA_LLM_PROVIDER` / `INQUIRA_LLM_MODEL` / `INQUIRA_LLM_API_KEY` for GitOps.
 
+## Guest demo mode
+
+Off by default. Set `INQUIRA_GUEST_MODE=true` and visitors can try Inquira on the bundled demo dataset without
+an account, which is handy for a public demo linked from a portfolio or landing page.
+
+- The sign-in page gets a **Try the demo** button, and the link `https://<your-host>/demo` starts a guest
+  session and opens the workspace directly, so another site can link straight in.
+- It is only offered when setup is complete (an admin and a model exist) **and the active datasource is the
+  bundled demo**. Point the workspace at any other datasource and guest access stops at once, including
+  sessions that are already open. A guest can never query your own data.
+- Every guest is a separate short-lived account. Guests can ask questions and read their own history, nothing
+  else: settings, the datasource, the model and its key, knowledge, members and the audit log all answer `403`,
+  enforced by the API.
+- Guest questions appear in the audit log, marked **Guest**, for as long as the guest's data exists.
+- A guest session ends after 24 hours and its conversations are deleted (when the next guest arrives, at startup,
+  or on demand with `python -m inquira purge-guests`; no background worker is needed).
+
+> **Guest questions spend your model budget.** Anyone who can reach the URL can ask. One question costs up to
+> four model calls (the SQL, up to two repairs, the summary). The limits below cap the damage at 200 guest
+> questions a day by default, but they are not a spend limit at your provider: set one there too, and prefer an
+> inexpensive model while guest mode is on.
+
+| Variable | Default | |
+|---|---|---|
+| `INQUIRA_GUEST_MODE` | `false` | Turn guest demo mode on |
+| `INQUIRA_GUEST_QUESTION_LIMIT` | `10` | Questions per guest session |
+| `INQUIRA_GUEST_DAILY_QUESTION_LIMIT` | `200` | Guest questions per day (UTC), all guests together. After that guests see "try again tomorrow" |
+| `INQUIRA_GUEST_IP_DAILY_QUESTION_LIMIT` | `30` | Guest questions per day from one client address, however many sessions it starts |
+| `INQUIRA_GUEST_SESSION_RATE_LIMIT` | `5/hour` | New guest sessions per client address |
+| `INQUIRA_GUEST_DAILY_SESSION_LIMIT` | `1000` | New guest sessions per day, all visitors together |
+| `INQUIRA_GUEST_SESSION_TTL_HOURS` | `24` | Lifetime of a guest session and its data |
+| `INQUIRA_GUEST_MAX_RESULT_ROWS` | `100` | Row cap per guest query (members keep `INQUIRA_MAX_RESULT_ROWS`) |
+| `INQUIRA_GUEST_MAX_RESULT_BYTES` | `100000` | Larger guest results are refused instead of being stored and summarised |
+
+The per-session, per-address and per-day counts live in the database, so they hold across replicas and
+serverless instances. `INQUIRA_GUEST_SESSION_RATE_LIMIT` uses the normal rate limiter, which is per process
+unless `INQUIRA_REDIS_URL` is set. Limits per client address need the real address: that is automatic on Vercel
+and in the Docker image; behind your own proxy set `INQUIRA_TRUST_PROXY_HEADERS=true`. IPv6 clients are counted by
+their /64 network. The usual `/ask` rate limits apply to guests as well.
+
+**On Vercel:** add `INQUIRA_GUEST_MODE=true` (and any limits you want to change) under *Settings → Environment
+Variables*, then redeploy. The schema migration runs automatically when the new deployment starts, like every
+Inquira migration. Link to `https://<your-app>.vercel.app/demo`. To switch it off, remove the variable and redeploy.
+
 ## How it works
 
 ```
@@ -156,6 +201,7 @@ The important ones:
 | `INQUIRA_QUERY_TIMEOUT_SECONDS` | `30` | Statement timeout |
 | `INQUIRA_QUESTION_DEADLINE_SECONDS` | `90` | End-to-end budget per question (all AI calls + query) |
 | `INQUIRA_TRUST_PROXY_HEADERS` | `false` | Honour `X-Real-IP`/`X-Forwarded-For`; enable only behind a proxy that overwrites them |
+| `INQUIRA_GUEST_MODE` | `false` | Let visitors try the bundled demo without an account. See [Guest demo mode](#guest-demo-mode) |
 
 ## Project layout
 

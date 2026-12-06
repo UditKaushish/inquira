@@ -20,7 +20,8 @@ from inquira.api import ask, auth, workspace
 from inquira.core.config import get_settings
 from inquira.core.errors import ApiError
 from inquira.core.logging import configure_logging, request_id_var
-from inquira.db import engine, init_db
+from inquira.db import SessionLocal, engine, init_db
+from inquira.services import guest
 
 log = logging.getLogger("inquira")
 API_PREFIX = "/api/v1"
@@ -61,6 +62,14 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         init_db()
+        if settings.guest_mode:
+            # No background worker is assumed (serverless): expired guests are deleted here, whenever a
+            # guest session is created, and when an expired guest comes back.
+            try:
+                with SessionLocal() as db:
+                    guest.purge_expired(db)
+            except Exception:
+                log.exception("Could not purge expired guest accounts")
         log.info("Inquira %s started (env=%s)", __version__, settings.env)
         yield
 

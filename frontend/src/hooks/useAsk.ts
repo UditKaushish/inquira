@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { askStream } from "@/lib/stream";
-import type { Chart, Message, Rating, ResultPayload, Step } from "@/lib/types";
+import type { Chart, Message, Rating, ResultPayload, Step, User } from "@/lib/types";
+import { sessionKeys } from "./useSession";
 
 export interface Turn {
   key: string;
@@ -76,6 +77,10 @@ export function useAsk(onConversation: (id: string) => void) {
       abort.current = ctrl;
       const key = `live-${Date.now()}`;
       const started = performance.now();
+      // A demo guest has a question allowance: re-read it once a question is accepted or refused.
+      const refreshGuest = () => {
+        if (qc.getQueryData<User | null>(sessionKeys.me)?.role === "guest") qc.invalidateQueries({ queryKey: sessionKeys.me });
+      };
       setTurns((ts) => [
         ...ts,
         { key, question: q, status: "streaming", live: true, steps: [], sql: null, result: null, chart: null, answer: null, error: null, elapsedMs: null, rating: null },
@@ -87,6 +92,7 @@ export function useAsk(onConversation: (id: string) => void) {
           switch (ev.event) {
             case "meta":
               patch(key, () => ({ messageId: ev.data.message_id }));
+              refreshGuest();
               if (ev.data.conversation_id !== convId) {
                 setConversationId(ev.data.conversation_id);
                 onConvRef.current(ev.data.conversation_id);
@@ -135,6 +141,7 @@ export function useAsk(onConversation: (id: string) => void) {
         patch(key, () => ({ status: "error", error: (e as Error).message, elapsedMs: performance.now() - started }));
       } finally {
         qc.invalidateQueries({ queryKey: ["conversations"] });
+        refreshGuest();
       }
     },
     [qc],

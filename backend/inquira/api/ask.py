@@ -16,15 +16,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from inquira.api.deps import client_ip, current_user
+from inquira.api.deps import client_ip, current_user, user_or_guest
 from inquira.core import ratelimit
 from inquira.core.config import get_settings
 from inquira.core.errors import ApiError, not_found
 from inquira.db import Conversation, KnowledgeDoc, Message, SessionLocal, User, _now, get_db
 from inquira.engine.context import KnowledgeItem
+from inquira.engine.demo import DEMO_KNOWLEDGE
 from inquira.engine.llm.providers import build_llm
 from inquira.engine.pipeline import PipelineInput, PipelineOutput, run_pipeline
-from inquira.services import settings_store
+from inquira.engine.warehouse.adapters import DemoWarehouse
+from inquira.services import guest, settings_store
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -46,10 +48,11 @@ def _sse(event: str, data: dict) -> str:
 
 
 @router.post("/ask")
-def ask(body: AskIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def ask(body: AskIn, request: Request, user: User = Depends(user_or_guest), db: Session = Depends(get_db)):
     settings = get_settings()
+    ip = client_ip(request)
     ratelimit.enforce("ask", user.id, settings.ask_rate_limit)
-    ratelimit.enforce("ask-ip", client_ip(request), settings.ask_rate_limit)
+    ratelimit.enforce("ask-ip", ip, settings.ask_rate_limit)
 
     # Resolve everything that can fail fast *before* we start streaming.
     llm_cfg = settings_store.load_llm_config(db)
@@ -60,6 +63,11 @@ def ask(body: AskIn, request: Request, user: User = Depends(current_user), db: S
     if wh is None:
         raise ApiError(409, "no_datasource", "No datasource is connected. An admin can connect one in Settings.")
     warehouse, _ = wh
+    is_guest = guest.is_guest(user)
+    if is_guest and not isinstance(warehouse, DemoWarehouse):
+        # Checked on the very object the query will run on: a guest never reaches any other datasource,
+        # even if an admin switches it while this request is in flight.
+        raise ApiError(403, "guest_unavailable", "The demo isn't available right now.")
 
     if body.conversation_id:
         conv = db.get(Conversation, body.conversation_id)
@@ -77,8 +85,16 @@ def ask(body: AskIn, request: Request, user: User = Depends(current_user), db: S
     msg = Message(conversation_id=conv.id, user_id=user.id, question=body.question.strip())
     db.add(msg)
     conv.updated_at = _now()
+    if is_guest:
+        # Same transaction as the question itself: over the cap, nothing is saved and no model is called.
+        guest.charge_question(db, user, ip)
     db.commit()
-    knowledge = [KnowledgeItem(d.title, d.kind, d.content) for d in db.scalars(select(KnowledgeDoc))]
+    if is_guest:
+        # Only the notes that ship with the demo: a guest's question must not be able to coax the
+        # workspace's own business definitions out of the model.
+        knowledge = [KnowledgeItem(title, kind, content) for title, kind, content in DEMO_KNOWLEDGE]
+    else:
+        knowledge = [KnowledgeItem(d.title, d.kind, d.content) for d in db.scalars(select(KnowledgeDoc))]
     conv_id, msg_id = conv.id, msg.id
 
     # Release the request's pooled DB connection now; otherwise it stays checked out for the whole
@@ -88,13 +104,19 @@ def ask(body: AskIn, request: Request, user: User = Depends(current_user), db: S
 
     def run_worker(events: queue.Queue, out: PipelineOutput, cancel: threading.Event, deadline: float) -> None:
         try:
-            with SessionLocal() as sdb:
-                tables = settings_store.get_schema(sdb)
+            if is_guest:
+                tables = warehouse.introspect()  # the demo's own schema, never the shared cache
+            else:
+                with SessionLocal() as sdb:
+                    tables = settings_store.get_schema(sdb)
             inp = PipelineInput(
                 question=question, warehouse=warehouse, tables=tables, knowledge=knowledge, llm=llm,
                 history=history, max_rows=settings.max_result_rows, timeout_seconds=settings.query_timeout_seconds,
                 max_repairs=settings.max_repair_attempts, deadline=deadline, cancel=cancel,
             )
+            if is_guest:
+                inp.max_rows = min(settings.max_result_rows, settings.guest_max_result_rows)
+                inp.max_result_bytes = settings.guest_max_result_bytes
             for item in run_pipeline(inp, out):
                 if cancel.is_set():
                     return
@@ -158,7 +180,7 @@ def _message_json(m: Message) -> dict:
 
 
 @router.get("/conversations")
-def list_conversations(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def list_conversations(user: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
     counts = (select(Message.conversation_id, func.count().label("n")).group_by(Message.conversation_id).subquery())
     rows = db.execute(
         select(Conversation, counts.c.n).outerjoin(counts, counts.c.conversation_id == Conversation.id)
@@ -178,7 +200,7 @@ def _own_conversation(db: Session, conv_id: str, user: User) -> Conversation:
 
 
 @router.get("/conversations/{conv_id}")
-def get_conversation(conv_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def get_conversation(conv_id: str, user: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
     conv = _own_conversation(db, conv_id, user)
     return {"id": conv.id, "title": conv.title, "messages": [_message_json(m) for m in conv.messages]}
 
@@ -191,7 +213,7 @@ def delete_conversation(conv_id: str, user: User = Depends(current_user), db: Se
 
 
 @router.post("/messages/{msg_id}/feedback")
-def feedback(msg_id: str, body: FeedbackIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def feedback(msg_id: str, body: FeedbackIn, user: User = Depends(user_or_guest), db: Session = Depends(get_db)) -> dict:
     msg = db.get(Message, msg_id)
     if msg is None or msg.user_id != user.id:
         raise not_found("Message")

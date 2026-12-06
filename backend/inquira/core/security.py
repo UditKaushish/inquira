@@ -35,15 +35,16 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 
-def create_session_token(user_id: str, token_version: int) -> str:
+def create_session_token(user_id: str, token_version: int, ttl_seconds: int | None = None) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
+    ttl = timedelta(minutes=settings.session_ttl_minutes) if ttl_seconds is None else timedelta(seconds=ttl_seconds)
     payload = {
         "sub": user_id,
         "ver": token_version,
         "iss": _ISSUER,
         "iat": now,
-        "exp": now + timedelta(minutes=settings.session_ttl_minutes),
+        "exp": now + ttl,
     }
     return jwt.encode(payload, _derive_hkdf(settings.secret_key, b"inquira-jwt-v2"), algorithm=_JWT_ALG)
 

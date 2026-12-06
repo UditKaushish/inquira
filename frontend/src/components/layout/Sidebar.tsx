@@ -26,6 +26,9 @@ const GROUPS = ["Today", "Previous 7 days", "Older"] as const;
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const me = useMe();
   const isAdmin = me.data?.role === "admin";
+  const isGuest = me.data?.role === "guest";
+  // Demo guests only ask questions and read their own history.
+  const nav = isGuest ? [] : adminNav.filter((n) => isAdmin || !n.adminOnly);
   const navigate = useNavigate();
   const { conversationId } = useParams();
   const qc = useQueryClient();
@@ -107,14 +110,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
                       <span className="truncate">{c.title}</span>
                     </NavLink>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(c)}
-                      aria-label={`Delete ${c.title}`}
-                      className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted hover:bg-surface hover:text-danger focus-visible:grid group-hover:grid"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!isGuest && (
+                      <button
+                        type="button"
+                        onClick={() => onDelete(c)}
+                        aria-label={`Delete ${c.title}`}
+                        className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted hover:bg-surface hover:text-danger focus-visible:grid group-hover:grid"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -124,10 +129,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       <div className="border-t border-border p-3">
-        <ul className="mb-2 space-y-px">
-          {adminNav
-            .filter((n) => isAdmin || !n.adminOnly)
-            .map((n) => (
+        {nav.length > 0 && (
+          <ul className="mb-2 space-y-px">
+            {nav.map((n) => (
               <li key={n.to}>
                 <NavLink to={n.to} onClick={onNavigate} className={navClass}>
                   <n.icon className="h-4 w-4" aria-hidden />
@@ -135,7 +139,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                 </NavLink>
               </li>
             ))}
-        </ul>
+          </ul>
+        )}
         <UserMenu />
       </div>
     </div>

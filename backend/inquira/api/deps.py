@@ -7,16 +7,19 @@ from inquira.core.config import get_settings
 from inquira.core.errors import ApiError
 from inquira.core.security import create_session_token, decode_session_token
 from inquira.db import User, get_db
+from inquira.services import guest
 
 COOKIE_NAME = "inquira_session"
 
 
 def set_session_cookie(response: Response, user: User) -> None:
     settings = get_settings()
+    # A guest's session lasts exactly as long as the guest account does.
+    ttl = guest.seconds_left(user) if guest.is_guest(user) else settings.session_ttl_minutes * 60
     response.set_cookie(
         COOKIE_NAME,
-        create_session_token(user.id, user.token_version),
-        max_age=settings.session_ttl_minutes * 60,
+        create_session_token(user.id, user.token_version, ttl),
+        max_age=ttl,
         httponly=True,
         secure=settings.secure_cookies,
         samesite="lax",
@@ -38,12 +41,24 @@ def optional_user(request: Request, db: Session = Depends(get_db)) -> User | Non
     user = db.get(User, claims["sub"])
     if user is None or user.token_version != claims.get("ver"):
         return None
+    if guest.is_guest(user) and not guest.session_valid(db, user):
+        return None  # guest mode off, guest expired, or the datasource is no longer the demo
     return user
 
 
-def current_user(user: User | None = Depends(optional_user)) -> User:
+def user_or_guest(user: User | None = Depends(optional_user)) -> User:
+    """Any signed-in user, including a guest. Only the few endpoints a guest needs (asking questions and
+    reading their own history) depend on this; everything else uses `current_user` or `admin_user`."""
     if user is None:
         raise ApiError(401, "unauthenticated", "Please sign in.")
+    return user
+
+
+def current_user(user: User = Depends(user_or_guest)) -> User:
+    """A signed-in member or admin. Guests are refused here, so an endpoint is closed to them unless it
+    explicitly opts in with `user_or_guest`."""
+    if guest.is_guest(user):
+        raise ApiError(403, "forbidden", "This isn't available in the demo.")
     return user
 
 

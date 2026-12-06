@@ -116,6 +116,12 @@ def load_datasource(db: Session) -> tuple[str, str, dict[str, Any]] | None:
         **row.value.get("config", {}), **_secrets(row)}
 
 
+def datasource_kind(db: Session) -> str | None:
+    """The active datasource's kind, without decrypting its credentials."""
+    row = _get(db, DATASOURCE_KEY)
+    return (row.value.get("kind") or None) if row else None
+
+
 def save_datasource(db: Session, kind: str, name: str, config: dict[str, Any]) -> None:
     current = load_datasource(db)
     if current and current[0] == kind:

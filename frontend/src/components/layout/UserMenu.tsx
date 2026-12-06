@@ -33,6 +33,7 @@ export function UserMenu() {
 
   const user = me.data;
   if (!user) return null;
+  const isGuest = user.role === "guest";
   const initials = (user.name || user.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((s) => s[0]!.toUpperCase()).join("");
 
   return (
@@ -47,14 +48,14 @@ export function UserMenu() {
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-accent/12 text-[11px] font-semibold text-accent">{initials}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{user.name || user.email}</span>
-          <span className="block truncate text-[11px] capitalize text-muted">{user.role}</span>
+          <span className="block truncate text-[11px] capitalize text-muted">{isGuest ? "Demo session" : user.role}</span>
         </span>
         <ChevronsUpDown className="h-3.5 w-3.5 text-muted" aria-hidden />
       </button>
 
       {open && (
         <div role="menu" className="absolute bottom-full left-0 right-0 mb-2 rounded-xl bg-surface p-1.5 shadow-popover hairline animate-fade-in">
-          <div className="truncate px-2 py-1.5 text-xs text-muted">{user.email}</div>
+          <div className="truncate px-2 py-1.5 text-xs text-muted">{isGuest ? "Demo session on sample data" : user.email}</div>
           <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted/80">Theme</div>
           <div className="mx-1 mb-1 grid grid-cols-3 gap-1 rounded-lg bg-surface-2 p-0.5" role="radiogroup" aria-label="Theme">
             {themes.map((t) => (
@@ -85,7 +86,7 @@ export function UserMenu() {
             className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-text hover:bg-surface-2"
           >
             <LogOut className="h-4 w-4 text-muted" aria-hidden />
-            Sign out
+            {isGuest ? "End demo" : "Sign out"}
           </button>
         </div>
       )}

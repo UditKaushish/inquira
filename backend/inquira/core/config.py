@@ -48,6 +48,22 @@ class Settings(BaseSettings):
     db_pool_size: int = 5
     db_max_overflow: int = 10
 
+    # Guest demo mode: lets visitors try the bundled demo dataset without an account. Off by default.
+    # Every guest question spends the configured model's budget, hence the caps below.
+    guest_mode: bool = False
+    guest_question_limit: int = Field(10, ge=0)  # questions per guest session
+    # Per UTC day, counted in the database so they hold across serverless instances: questions from all
+    # guests together, questions from one client address (whatever cookies it sends), and sessions started.
+    guest_daily_question_limit: int = Field(200, ge=0)
+    guest_ip_daily_question_limit: int = Field(30, ge=0)
+    guest_daily_session_limit: int = Field(1000, ge=0)
+    guest_session_rate_limit: str = "5/hour"  # new guest sessions per client IP
+    guest_session_ttl_hours: int = Field(24, ge=1, le=24 * 30)  # then the guest and their data are deleted
+    # Smaller results for guests: bounds what an anonymous visitor can make us store, stream and send
+    # to the model for the summary.
+    guest_max_result_rows: int = Field(100, ge=1)
+    guest_max_result_bytes: int = Field(100_000, ge=1000)
+
     # Optional env-provided LLM config. Takes precedence over the value stored via onboarding.
     llm_provider: str | None = None
     llm_model: str | None = None

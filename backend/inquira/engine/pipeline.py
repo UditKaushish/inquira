@@ -11,6 +11,7 @@ and lets it run in a worker process later without changes.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -40,6 +41,7 @@ class PipelineInput:
     llm: LLMProvider
     history: list[dict[str, Any]] = field(default_factory=list)
     max_rows: int = 500
+    max_result_bytes: int | None = None  # refuse larger results (JSON size of the rows); None = no limit
     timeout_seconds: int = 30
     max_repairs: int = 2
     summarize_with_data: bool = True
@@ -176,6 +178,9 @@ def _run(inp: PipelineInput, out: PipelineOutput) -> Iterator[Event]:
 
     out.sql = sql
     yield "sql", {"sql": sql}
+    if inp.max_result_bytes is not None and len(json.dumps(result.rows, default=str)) > inp.max_result_bytes:
+        raise PipelineError("result_too_large", "That result is too large to show here. "
+                                                "Ask for fewer rows or columns, or for a summary instead.")
     out.result = {"columns": result.columns, "rows": result.rows, "truncated": result.truncated}
     out.row_count = len(result.rows)
     yield "result", {**out.result, "row_count": out.row_count}

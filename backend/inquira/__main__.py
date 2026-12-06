@@ -2,6 +2,7 @@
 
   migrate          apply database migrations (also runs automatically at startup)
   rotate-secrets   re-encrypt stored credentials with the current INQUIRA_SECRET_KEY
+  purge-guests     delete expired guest demo accounts and their conversations (--all: every guest)
 """
 
 from __future__ import annotations
@@ -24,6 +25,14 @@ def main(argv: list[str]) -> int:
         with SessionLocal() as db:
             print(f"Re-encrypted {rotate_secrets(db)} stored secret(s) with the current key.")
         print("You can now remove the old key from INQUIRA_PREVIOUS_SECRET_KEYS.")
+        return 0
+    if command == "purge-guests":
+        from inquira.db import SessionLocal
+        from inquira.services import guest
+
+        with SessionLocal() as db:
+            removed = guest.purge_all(db) if "--all" in argv[1:] else guest.purge_expired(db)
+        print(f"Deleted {removed} guest account(s).")
         return 0
     print(__doc__)
     return 0 if command in ("", "-h", "--help") else 2
